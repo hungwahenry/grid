@@ -29,9 +29,10 @@ apps/
     src/
       index.ts              entry: starts the board mirror, server and broadcast timers
       config/               env.ts (settings), palette.ts
-      board/                mirror.ts (in-memory board, batching, snapshots), pixel.ts (validation)
+      board/                mirror.ts (in-memory board, batching, snapshots), history.ts (timelapse cache), pixel.ts (validation)
       redis/                client.ts (connections, keys), store.ts (queries), place.lua
-      http/                 router.ts, identity.ts (cookie, IP, origin), static.ts
+      http/                 router.ts, api.ts (/api/*), identity.ts (cookie, IP, origin), static.ts
+      turnstile/            siteverify.ts
       ws/                   handlers.ts (socket lifecycle and placement)
     test/                   integration tests (start a real server on a spare port) and unit tests
   web/                      @grid/web: Vite client
@@ -41,8 +42,9 @@ apps/
       main.ts               entry
       app.ts                state, placement and cooldown flow
       canvas/               board.ts (pixel data), view.ts (pan, zoom, render)
-      net/                  connection.ts (socket, reconnect)
-      ui/                   hud.ts, keyboard.ts, format.ts
+      net/                  connection.ts (socket, reconnect), api.ts (HTTP), gzip.ts
+      timelapse/            player.ts (playback), mode.ts (switching boards and controls)
+      ui/                   hud.ts, keyboard.ts, format.ts, human-check.ts, permalink.ts, pixel-info.ts
       styles/               main.css
 packages/
   shared/                   @grid/shared: wire protocol used by both apps
@@ -61,10 +63,25 @@ Browser ──WebSocket /ws──► Bun server ──Lua script──► Redis
 - **Broadcast**: every server instance subscribes to `grid:pixels`, keeps the board in memory, and every 100 ms sends one binary frame with the batch of changes (5 bytes per pixel) to its sockets.
 - **Joining**: on connect the server sends `hello` (size, palette, cooldown), then the gzipped board from memory, then the user's remaining cooldown. Snapshot and diffs come from the same in-memory board on the same socket, so a client never misses or reorders a pixel.
 - **Log**: every placement is appended to the Redis Stream `grid:log` (`x, y, c, u`), for timelapses, rollbacks and moderation.
+- **Pixel info**: the same script stamps the pixel's time (`grid:times:…`, 4 bytes per pixel) and bumps its paint count (`grid:changes:…`, 2 bytes per pixel, stops at 65535).
 - **Identity**: anonymous. A random id in an HttpOnly cookie (`grid_uid`) carries the cooldown. Clearing cookies gets a new id, so placements are also capped per IP (`IP_MAX_PER_COOLDOWN`, IPv6 counted per /64).
 - **Human check** (optional): with Turnstile keys set, a new id must pass a [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) check before placing. The client runs it on connect, mostly invisibly; the server confirms the token with Cloudflare and grants the id a pass for `TURNSTILE_PASS_SECONDS`. Every fresh identity a bot mints costs it a challenge.
 
 The wire format is in [packages/shared/src/protocol.ts](packages/shared/src/protocol.ts).
+
+### Sharing, pixel info and timelapse
+
+- **Links**: the address bar follows the view as `#x=500&y=500&z=16` (zoom in screen pixels per board pixel). **Share** copies a link to the selected pixel, or to the view if nothing is selected.
+- **Pixel info**: selecting a pixel shows when it was last painted and how many times. Pixels painted before this was added show "painted before history was kept".
+- **Timelapse**: replays `grid:log` from a blank board on the client, at 1×–8×, with a scrubber. The server builds the replay from the whole log and caches it for 15 s, so every viewer in that window shares one build. Once the log passes `LOG_MAX_ENTRIES` the oldest placements are trimmed, and the replay no longer ends on the live board.
+
+### HTTP API
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/pixel?x=&y=` | `{"placedAt": ms \| null, "changes": n}`; 400 if `x`/`y` is not a pixel on the board |
+| `GET /api/history` | The placement log, gzipped: 9 bytes per placement (`x` u16, `y` u16, `c` u8, `t` u32 seconds, little-endian), oldest first |
+| `GET /healthz` | `ok` |
 
 ## Configuration
 
@@ -97,7 +114,7 @@ To try it without an account, use Cloudflare's [test keys](https://developers.cl
 
 ## Controls
 
-Drag to pan, scroll or pinch to zoom, click a pixel to select it, pick a color, press **Place pixel** (or Enter). Arrow keys move the selection (Shift for 10), `+`/`-` zoom, Esc deselects.
+Drag to pan, scroll or pinch to zoom, click a pixel to select it, pick a color, press **Place pixel** (or Enter). Arrow keys move the selection (Shift for 10), `+`/`-` zoom, Esc deselects. In the timelapse, Space plays and pauses, Esc closes.
 
 ## Deploying
 
@@ -106,6 +123,6 @@ The server needs a long-running process (WebSockets), so use Fly.io, Railway, Re
 ## Next steps
 
 - Sign-in (Google/Discord OAuth) if anonymous play still gets abused.
-- Shareable links to a position and zoom (`#x,y,zoom`).
 - Moderation: a script that rolls a region back using `grid:log`.
-- Timelapse export from the log.
+- Timelapse export to video or GIF.
+- Stream the timelapse in pages once the log gets large (a million placements is about 9 MB before gzip).

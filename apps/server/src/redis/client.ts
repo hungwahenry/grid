@@ -5,6 +5,8 @@ const prefix = config.redisPrefix;
 
 export const keys = {
   board: `${prefix}:board:${config.width}x${config.height}`,
+  times: `${prefix}:times:${config.width}x${config.height}`,
+  changes: `${prefix}:changes:${config.width}x${config.height}`,
   log: `${prefix}:log`,
   channel: `${prefix}:pixels`,
   cooldown: (userId: string) => `${prefix}:cd:${userId}`,

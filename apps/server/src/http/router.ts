@@ -1,5 +1,6 @@
 import type { Server } from "bun";
 import type { Session } from "../ws/handlers";
+import { handleApi } from "./api";
 import { identify, ipBucket, originAllowed } from "./identity";
 import { serveStatic } from "./static";
 
@@ -7,6 +8,7 @@ export async function handleRequest(req: Request, server: Server<Session>): Prom
   const url = new URL(req.url);
   if (url.pathname === "/ws") return upgrade(req, server);
   if (url.pathname === "/healthz") return new Response("ok");
+  if (url.pathname.startsWith("/api/")) return handleApi(url);
   return serveStatic(url.pathname);
 }
 

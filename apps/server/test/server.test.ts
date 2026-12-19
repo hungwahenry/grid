@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { decodeHistory, type PixelInfo } from "@grid/shared";
 import { randomUserId, startTestServer, TestClient, type TestServer } from "./helpers";
 
 const WIDTH = 1000;
@@ -129,6 +130,54 @@ describe("per-IP limit", () => {
       results.push(reply.t === "placed" ? "placed" : reply.reason);
     }
     expect(results).toEqual([...Array(IP_MAX).fill("placed"), "ip_limit"]);
+  });
+});
+
+describe("pixel history", () => {
+  async function info(x: number, y: number): Promise<PixelInfo> {
+    const res = await fetch(`${server.url}/api/pixel?x=${x}&y=${y}`);
+    expect(res.status).toBe(200);
+    return (await res.json()) as PixelInfo;
+  }
+
+  test("reports when a pixel was last placed and how many times", async () => {
+    const x = randomCoord();
+    const y = randomCoord();
+    expect(await info(x, y)).toEqual({ placedAt: null, changes: 0 });
+
+    const [a, b] = await Promise.all([connect(), connect()]);
+    expect((await a.place(x, y, 9)).t).toBe("placed");
+    expect((await b.place(x, y, 10)).t).toBe("placed");
+
+    const after = await info(x, y);
+    expect(after.changes).toBe(2);
+    expect(Math.abs(after.placedAt! - Date.now())).toBeLessThan(5000);
+  });
+
+  test("rejects pixel queries that are not a pixel on the board", async () => {
+    for (const query of [`x=${WIDTH}&y=0`, "x=-1&y=0", "x=1.5&y=2", "x=a&y=1", "y=1", ""]) {
+      expect((await fetch(`${server.url}/api/pixel?${query}`)).status).toBe(400);
+    }
+  });
+
+  test("serves every placement in order for timelapses", async () => {
+    const first = { x: randomCoord(), y: randomCoord(), c: 13 };
+    const second = { x: randomCoord(), y: randomCoord(), c: 14 };
+    const [a, b] = await Promise.all([connect(), connect()]);
+    expect((await a.place(first.x, first.y, first.c)).t).toBe("placed");
+    expect((await b.place(second.x, second.y, second.c)).t).toBe("placed");
+
+    const res = await fetch(`${server.url}/api/history`);
+    expect(res.status).toBe(200);
+    const history = decodeHistory(Bun.gunzipSync(new Uint8Array(await res.arrayBuffer())));
+    const indexOf = (p: typeof first) =>
+      Array.from({ length: history.count }, (_, i) => i).find(
+        (i) => history.xs[i] === p.x && history.ys[i] === p.y && history.cs[i] === p.c,
+      ) ?? -1;
+    expect(indexOf(first)).toBeGreaterThanOrEqual(0);
+    expect(indexOf(second)).toBeGreaterThan(indexOf(first));
+    const nowSeconds = Date.now() / 1000;
+    expect(Math.abs(history.ts[indexOf(second)]! - nowSeconds)).toBeLessThan(5);
   });
 });
 

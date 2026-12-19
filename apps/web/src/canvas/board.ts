@@ -37,7 +37,7 @@ export class Board {
   }
 
   set(x: number, y: number, c: number) {
-    if (x < 0 || y < 0 || x >= this.width || y >= this.height) return;
+    if (!(x >= 0 && x < this.width && y >= 0 && y < this.height)) return;
     const i = y * this.width + x;
     this.indices[i] = c;
     this.rgba[i] = this.colorOf(c);

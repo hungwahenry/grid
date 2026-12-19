@@ -2,10 +2,15 @@ import type { ServerMessage } from "@grid/shared";
 import { Board } from "./canvas/board";
 import { View } from "./canvas/view";
 import { Connection } from "./net/connection";
+import { TimelapseMode } from "./timelapse/mode";
 import { formatDuration, rejectionText } from "./ui/format";
 import { HumanCheck } from "./ui/human-check";
 import * as hud from "./ui/hud";
 import { bindKeyboard } from "./ui/keyboard";
+import { cameraFromHash, linkFor, replaceHash } from "./ui/permalink";
+import { PixelInfoPanel } from "./ui/pixel-info";
+
+const HASH_UPDATE_DELAY_MS = 300;
 
 interface PendingPlacement {
   x: number;
@@ -25,6 +30,9 @@ export function startApp(canvas: HTMLCanvasElement) {
   let siteKey: string | null = null;
   let verified = false;
   let verifying = false;
+  let timelapse: TimelapseMode | null = null;
+  let pixelInfo: PixelInfoPanel | null = null;
+  let hashTimer = 0;
 
   const humanCheck = new HumanCheck(hud.humanCheckCard, hud.turnstileSlot, {
     onToken(token) {
@@ -55,7 +63,10 @@ export function startApp(canvas: HTMLCanvasElement) {
     },
     onPixels(pixels) {
       if (!board) return;
-      for (const p of pixels) board.set(p.x, p.y, p.c);
+      for (const p of pixels) {
+        board.set(p.x, p.y, p.c);
+        pixelInfo?.notePainted(p.x, p.y);
+      }
       view?.invalidate();
     },
     onMessage: handleMessage,
@@ -107,23 +118,47 @@ export function startApp(canvas: HTMLCanvasElement) {
       if (!same) location.reload();
       return;
     }
-    board = new Board(width, height, palette);
-    view = new View(canvas, board, {
-      onSelect(p) {
-        hud.setCoords(p);
-        if (p) startVerifying();
-        refreshButton();
+    const live = new Board(width, height, palette);
+    board = live;
+    pixelInfo = new PixelInfoPanel((p) => live.get(p.x, p.y) !== 0);
+    view = new View(
+      canvas,
+      live,
+      {
+        onSelect(p) {
+          hud.setCoords(p);
+          pixelInfo?.show(p);
+          if (p) startVerifying();
+          refreshButton();
+        },
+        onHover(p) {
+          hud.setCoords(p ?? view?.getSelected() ?? null);
+        },
+        onCameraChange(camera) {
+          clearTimeout(hashTimer);
+          hashTimer = window.setTimeout(() => replaceHash(camera), HASH_UPDATE_DELAY_MS);
+        },
       },
-      onHover(p) {
-        hud.setCoords(p ?? view?.getSelected() ?? null);
-      },
-    });
+      cameraFromHash(),
+    );
+    timelapse = new TimelapseMode(view, live);
     hud.renderPalette(palette, (c) => {
       color = c;
       hud.showSelectedColor(c);
       view?.setPreview(palette[c] ?? null);
       refreshButton();
     });
+  }
+
+  function share() {
+    if (!view) return;
+    const camera = view.getCamera();
+    const selected = view.getSelected();
+    const url = linkFor(selected ? { x: selected.x + 0.5, y: selected.y + 0.5, scale: camera.scale } : camera);
+    navigator.clipboard.writeText(url).then(
+      () => hud.toast("Link copied."),
+      () => hud.toast(url),
+    );
   }
 
   function startVerifying() {
@@ -186,8 +221,15 @@ export function startApp(canvas: HTMLCanvasElement) {
     hud.setPlaceButton("Place pixel", true);
   }
 
-  bindKeyboard({ view: () => view, place });
+  window.addEventListener("hashchange", () => {
+    const camera = cameraFromHash();
+    if (camera) view?.setCamera(camera);
+  });
+
+  bindKeyboard({ view: () => view, place, timelapse: () => (timelapse?.active ? timelapse : null) });
   hud.onPlaceClick(place);
+  hud.onShareClick(share);
+  hud.onTimelapseClick(() => void timelapse?.start());
   refreshButton();
   connection.connect();
 }

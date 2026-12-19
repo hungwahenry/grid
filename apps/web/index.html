@@ -12,15 +12,30 @@
 
     <header class="hud">
       <div class="brand">grid</div>
-      <div class="pill" id="online">— online</div>
+      <div class="pill online" id="online">— online</div>
       <div class="pill mono" id="coords">—</div>
+      <button class="pill action" id="share">Share</button>
+      <button class="pill action" id="timelapse-open">Timelapse</button>
     </header>
 
     <div class="status" id="status">Connecting…</div>
 
-    <footer class="dock">
-      <div class="palette" id="palette" aria-label="Colors"></div>
-      <button class="place" id="place" disabled>Connecting…</button>
+    <footer class="dock" id="dock">
+      <div class="pixel-info" id="pixel-info" hidden></div>
+      <div class="dock-row">
+        <div class="palette" id="palette" aria-label="Colors"></div>
+        <button class="place" id="place" disabled>Connecting…</button>
+      </div>
+    </footer>
+
+    <footer class="dock timelapse-bar" id="timelapse" hidden>
+      <div class="dock-row">
+        <button class="tl-button primary" id="tl-play" disabled>Play</button>
+        <input class="tl-seek" id="tl-seek" type="range" min="0" max="1" value="0" aria-label="Timelapse position" disabled />
+        <span class="tl-time" id="tl-time">Loading…</span>
+        <button class="tl-button" id="tl-speed" disabled>1×</button>
+        <button class="tl-button" id="tl-close">Close</button>
+      </div>
     </footer>
 
     <div class="human-check" id="human-check" role="dialog" aria-label="Human check">

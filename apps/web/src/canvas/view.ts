@@ -5,9 +5,16 @@ export interface Point {
   y: number;
 }
 
+export interface Camera {
+  x: number;
+  y: number;
+  scale: number;
+}
+
 export interface ViewEvents {
   onSelect(p: Point | null): void;
   onHover(p: Point | null): void;
+  onCameraChange(camera: Camera): void;
 }
 
 const MAX_SCALE = 64;
@@ -32,6 +39,8 @@ export class View {
   private minScale = 0.1;
   private frame = 0;
   private zoomAnimation = 0;
+  private lastCamera = "";
+  private selectable = true;
 
   private selected: Point | null = null;
   private preview: string | null = null;
@@ -41,8 +50,9 @@ export class View {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    private readonly board: Board,
+    private board: Board,
     private readonly events: ViewEvents,
+    private readonly initialCamera: Camera | null = null,
   ) {
     this.ctx = canvas.getContext("2d")!;
     new ResizeObserver(() => this.resize()).observe(canvas);
@@ -89,6 +99,27 @@ export class View {
     this.zoomAt(this.cssW / 2, this.cssH / 2, factor);
   }
 
+  getCamera(): Camera {
+    const center = this.screenToBoard(this.cssW / 2, this.cssH / 2);
+    return { x: center.x, y: center.y, scale: this.scale };
+  }
+
+  setCamera(camera: Camera) {
+    this.stopZoomAnimation();
+    this.scale = clamp(camera.scale, this.minScale, MAX_SCALE);
+    this.centerOn(camera.x, camera.y);
+  }
+
+  setBoard(board: Board) {
+    this.board = board;
+    this.invalidate();
+  }
+
+  setSelectable(selectable: boolean) {
+    this.selectable = selectable;
+    if (!selectable) this.select(null);
+  }
+
   private resize() {
     const first = this.cssW === 0;
     const center = first ? null : this.screenToBoard(this.cssW / 2, this.cssH / 2);
@@ -102,6 +133,8 @@ export class View {
     this.minScale = Math.min(fit * 0.5, 1);
     if (center) {
       this.centerOn(center.x, center.y);
+    } else if (this.initialCamera) {
+      this.setCamera(this.initialCamera);
     } else {
       this.scale = clamp(fit * 0.9, this.minScale, MAX_SCALE);
       this.centerOn(this.board.width / 2, this.board.height / 2);
@@ -174,6 +207,7 @@ export class View {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = BACKGROUND;
     ctx.fillRect(0, 0, this.cssW, this.cssH);
+    this.emitCameraChange();
 
     const x0 = Math.max(0, Math.floor(-ox / scale));
     const y0 = Math.max(0, Math.floor(-oy / scale));
@@ -192,6 +226,13 @@ export class View {
 
     if (scale >= GRID_LINES_MIN_SCALE) this.drawGrid(x0, y0, x1, y1);
     this.drawReticle();
+  }
+
+  private emitCameraChange() {
+    const key = `${this.scale}|${this.ox}|${this.oy}|${this.cssW}|${this.cssH}`;
+    if (key === this.lastCamera) return;
+    this.lastCamera = key;
+    this.events.onCameraChange(this.getCamera());
   }
 
   private drawGrid(x0: number, y0: number, x1: number, y1: number) {
@@ -287,7 +328,7 @@ export class View {
     this.pointers.delete(e.pointerId);
     if (this.pointers.size === 0) {
       this.press = null;
-      if (wasTap) {
+      if (wasTap && this.selectable) {
         const p = this.local(e);
         const pixel = this.screenToPixel(p.x, p.y);
         if (pixel) this.zoomInToEdit(p.x, p.y);

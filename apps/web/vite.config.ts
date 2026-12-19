@@ -12,6 +12,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         "/ws": { target: `ws://localhost:${serverPort}`, ws: true },
         "/healthz": `http://localhost:${serverPort}`,
+        "/api": `http://localhost:${serverPort}`,
       },
     },
   };

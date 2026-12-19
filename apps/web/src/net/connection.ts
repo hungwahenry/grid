@@ -2,6 +2,7 @@ import {
   decodePixels, FRAME_PIXELS, FRAME_SNAPSHOT,
   type ClientMessage, type Pixel, type ServerMessage,
 } from "@grid/shared";
+import { gunzip } from "./gzip";
 
 export interface ConnectionHandlers {
   onOpen(): void;
@@ -59,9 +60,4 @@ export class Connection {
     if (frame[0] === FRAME_SNAPSHOT) this.handlers.onSnapshot(await gunzip(frame.subarray(1)));
     else if (frame[0] === FRAME_PIXELS) this.handlers.onPixels(decodePixels(frame));
   }
-}
-
-async function gunzip(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
-  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
 }

@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { decodePixels, encodePixels, FRAME_PIXELS, PIXEL_RECORD_BYTES } from "../src";
+import {
+  decodeHistory, decodePixels, encodeHistory, encodePixels,
+  FRAME_PIXELS, HISTORY_RECORD_BYTES, PIXEL_RECORD_BYTES,
+} from "../src";
 
 describe("pixel frames", () => {
   test("round-trip pixels, including the largest coordinates", () => {
@@ -23,5 +26,29 @@ describe("pixel frames", () => {
 
   test("encode an empty batch as just the frame type", () => {
     expect([...encodePixels([])]).toEqual([FRAME_PIXELS]);
+  });
+});
+
+describe("history records", () => {
+  test("round-trip into columns, including the largest values", () => {
+    const entries = [
+      { x: 1, y: 2, c: 3, t: 1_700_000_000 },
+      { x: 65535, y: 65535, c: 255, t: 4_294_967_295 },
+    ];
+    const bytes = encodeHistory(entries);
+    expect(bytes.byteLength).toBe(entries.length * HISTORY_RECORD_BYTES);
+    const columns = decodeHistory(bytes);
+    expect(columns.count).toBe(2);
+    expect([...columns.xs]).toEqual([1, 65535]);
+    expect([...columns.ys]).toEqual([2, 65535]);
+    expect([...columns.cs]).toEqual([3, 255]);
+    expect([...columns.ts]).toEqual([1_700_000_000, 4_294_967_295]);
+  });
+
+  test("ignore a trailing partial record", () => {
+    const bytes = encodeHistory([{ x: 1, y: 2, c: 3, t: 4 }]);
+    const padded = new Uint8Array(bytes.byteLength + 4);
+    padded.set(bytes);
+    expect(decodeHistory(padded).count).toBe(1);
   });
 });

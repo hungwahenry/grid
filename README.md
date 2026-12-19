@@ -1,0 +1,100 @@
+# grid
+
+A shared pixel canvas. Anyone who opens the site can place one pixel, then waits out a cooldown before placing the next. Everyone sees every pixel live.
+
+## Run it
+
+Requires [Bun](https://bun.sh) and a Redis server (7+) on `localhost:6379`.
+
+```sh
+bun install
+bun run dev        # server on :3000 + Vite on :5173 → open http://localhost:5173
+```
+
+| Script | |
+|---|---|
+| `bun run dev` | Server (watch mode) and Vite dev server together |
+| `bun run build` | Build the web app to `apps/web/dist` |
+| `bun run start` | Production server: serves the built web app and the socket on `PORT` |
+| `bun run test` | Run the test suites (the server tests need Redis running) |
+| `bun run typecheck` | Typecheck every workspace |
+
+## Project layout
+
+Bun workspaces: two apps and one shared package.
+
+```
+apps/
+  server/                   @grid/server: Bun HTTP + WebSocket server
+    src/
+      index.ts              entry: starts the board mirror, server and broadcast timers
+      config/               env.ts (settings), palette.ts
+      board/                mirror.ts (in-memory board, batching, snapshots), pixel.ts (validation)
+      redis/                client.ts (connections, keys), store.ts (queries), place.lua
+      http/                 router.ts, identity.ts (cookie, IP, origin), static.ts
+      ws/                   handlers.ts (socket lifecycle and placement)
+    test/                   integration tests (start a real server on a spare port) and unit tests
+  web/                      @grid/web: Vite client
+    index.html
+    public/                 static assets
+    src/
+      main.ts               entry
+      app.ts                state, placement and cooldown flow
+      canvas/               board.ts (pixel data), view.ts (pan, zoom, render)
+      net/                  connection.ts (socket, reconnect)
+      ui/                   hud.ts, keyboard.ts, format.ts
+      styles/               main.css
+packages/
+  shared/                   @grid/shared: wire protocol used by both apps
+```
+
+## How it works
+
+```
+Browser ──WebSocket /ws──► Bun server ──Lua script──► Redis
+   ▲                           │  ▲                     │
+   └── snapshot + pixel diffs ─┘  └──── pub/sub ────────┘
+```
+
+- **Board**: one Redis string, one byte per pixel (a palette index): `grid:board:1000x1000`, 1 MB, written with `BITFIELD`.
+- **Placing**: the client sends `{t:"place",x,y,c}`. [place.lua](apps/server/src/redis/place.lua) runs atomically: check the user's cooldown, check the per-IP cap, start the cooldown, write the pixel, append to the log, publish.
+- **Broadcast**: every server instance subscribes to `grid:pixels`, keeps the board in memory, and every 100 ms sends one binary frame with the batch of changes (5 bytes per pixel) to its sockets.
+- **Joining**: on connect the server sends `hello` (size, palette, cooldown), then the gzipped board from memory, then the user's remaining cooldown. Snapshot and diffs come from the same in-memory board on the same socket, so a client never misses or reorders a pixel.
+- **Log**: every placement is appended to the Redis Stream `grid:log` (`x, y, c, u`), for timelapses, rollbacks and moderation.
+- **Identity**: anonymous. A random id in an HttpOnly cookie (`grid_uid`) carries the cooldown. Clearing cookies gets a new id, so placements are also capped per IP (`IP_MAX_PER_COOLDOWN`, IPv6 counted per /64).
+
+The wire format is in [packages/shared/src/protocol.ts](packages/shared/src/protocol.ts).
+
+## Configuration
+
+Put a `.env` in the repo root (see [.env.example](.env.example)); the server and the Vite proxy both read it. Every value is optional.
+
+| Variable | Default | |
+|---|---|---|
+| `PORT` | `3000` | |
+| `REDIS_URL` | `redis://127.0.0.1:6379` | |
+| `REDIS_PREFIX` | `grid` | Key prefix, so several boards can share one Redis. |
+| `CANVAS_WIDTH` / `CANVAS_HEIGHT` | `1000` | Max 65535 each. Changing the size starts a fresh board (the size is in the key). |
+| `COOLDOWN_SECONDS` | `5` | |
+| `IP_MAX_PER_COOLDOWN` | `10` | Placements per IP per cooldown window. Raise it if many players share a network (schools, offices, mobile carriers). |
+| `LOG_MAX_ENTRIES` | `1000000` | Placement log length (trimmed approximately). |
+| `IP_HEADER` | unset | Behind a proxy, the header with the real client IP: `cf-connecting-ip`, `fly-client-ip`, … Only set it if the proxy overwrites that header, or clients can fake their IP. |
+| `ALLOWED_ORIGINS` | unset | Extra origins allowed to open the socket. Same-host is always allowed. |
+| `WEB_DIST` | `apps/web/dist` | Where the production server finds the built web app. |
+
+The palette is in [apps/server/src/config/palette.ts](apps/server/src/config/palette.ts): up to 256 colors, index 0 is the empty background. Reordering it recolors existing pixels; only append.
+
+## Controls
+
+Drag to pan, scroll or pinch to zoom, click a pixel to select it, pick a color, press **Place pixel** (or Enter). Arrow keys move the selection (Shift for 10), `+`/`-` zoom, Esc deselects.
+
+## Deploying
+
+The server needs a long-running process (WebSockets), so use Fly.io, Railway, Render or a VPS, not serverless functions. Point `REDIS_URL` at a managed Redis that supports Lua and pub/sub. Several instances can run behind a load balancer: they share state through Redis. The "online" count is per instance until it is summed in Redis.
+
+## Next steps
+
+- Bot resistance: Cloudflare Turnstile on placement, or sign-in (Google/Discord OAuth) if anonymous play gets abused.
+- Shareable links to a position and zoom (`#x,y,zoom`).
+- Moderation: a script that rolls a region back using `grid:log`.
+- Timelapse export from the log.

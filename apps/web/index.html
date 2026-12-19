@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#26262b" />
+    <title>grid</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  </head>
+  <body>
+    <canvas id="view" aria-label="Shared pixel canvas"></canvas>
+
+    <header class="hud">
+      <div class="brand">grid</div>
+      <div class="pill" id="online">— online</div>
+      <div class="pill mono" id="coords">—</div>
+    </header>
+
+    <div class="status" id="status">Connecting…</div>
+
+    <footer class="dock">
+      <div class="palette" id="palette" aria-label="Colors"></div>
+      <button class="place" id="place" disabled>Connecting…</button>
+    </footer>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

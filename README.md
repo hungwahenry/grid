@@ -62,6 +62,7 @@ Browser ──WebSocket /ws──► Bun server ──Lua script──► Redis
 - **Joining**: on connect the server sends `hello` (size, palette, cooldown), then the gzipped board from memory, then the user's remaining cooldown. Snapshot and diffs come from the same in-memory board on the same socket, so a client never misses or reorders a pixel.
 - **Log**: every placement is appended to the Redis Stream `grid:log` (`x, y, c, u`), for timelapses, rollbacks and moderation.
 - **Identity**: anonymous. A random id in an HttpOnly cookie (`grid_uid`) carries the cooldown. Clearing cookies gets a new id, so placements are also capped per IP (`IP_MAX_PER_COOLDOWN`, IPv6 counted per /64).
+- **Human check** (optional): with Turnstile keys set, a new id must pass a [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) check before placing. The client runs it on connect, mostly invisibly; the server confirms the token with Cloudflare and grants the id a pass for `TURNSTILE_PASS_SECONDS`. Every fresh identity a bot mints costs it a challenge.
 
 The wire format is in [packages/shared/src/protocol.ts](packages/shared/src/protocol.ts).
 
@@ -81,8 +82,18 @@ Put a `.env` in the repo root (see [.env.example](.env.example)); the server and
 | `IP_HEADER` | unset | Behind a proxy, the header with the real client IP: `cf-connecting-ip`, `fly-client-ip`, … Only set it if the proxy overwrites that header, or clients can fake their IP. |
 | `ALLOWED_ORIGINS` | unset | Extra origins allowed to open the socket. Same-host is always allowed. |
 | `WEB_DIST` | `apps/web/dist` | Where the production server finds the built web app. |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | unset | Turns on the human check. Set both or neither. |
+| `TURNSTILE_PASS_SECONDS` | `3600` | How long a passed check lasts. |
+| `TURNSTILE_VERIFY_URL` | Cloudflare's siteverify | Override for tests. |
 
 The palette is in [apps/server/src/config/palette.ts](apps/server/src/config/palette.ts): up to 256 colors, index 0 is the empty background. Reordering it recolors existing pixels; only append.
+
+### Turnstile
+
+1. In the Cloudflare dashboard, open **Turnstile → Add widget**, add your hostname(s) (and `localhost` to try it in development), and choose **Managed** mode.
+2. Put the site key and secret key in `.env` as `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`, then restart.
+
+To try it without an account, use Cloudflare's [test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/): site key `1x00000000000000000000AA` with secret `1x0000000000000000000000000000000AA` always passes; site key `3x00000000000000000000FF` always asks for an interaction.
 
 ## Controls
 
@@ -94,7 +105,7 @@ The server needs a long-running process (WebSockets), so use Fly.io, Railway, Re
 
 ## Next steps
 
-- Bot resistance: Cloudflare Turnstile on placement, or sign-in (Google/Discord OAuth) if anonymous play gets abused.
+- Sign-in (Google/Discord OAuth) if anonymous play still gets abused.
 - Shareable links to a position and zoom (`#x,y,zoom`).
 - Moderation: a script that rolls a region back using `grid:log`.
 - Timelapse export from the log.

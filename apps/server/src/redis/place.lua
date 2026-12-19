@@ -1,5 +1,7 @@
-local boardKey, cooldownKey, ipKey, logKey = KEYS[1], KEYS[2], KEYS[3], KEYS[4]
-local offset, color, cooldownMs, ipMax, x, y, userId, channel, logMax = unpack(ARGV)
+local boardKey, cooldownKey, ipKey, logKey, humanKey = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5]
+local offset, color, cooldownMs, ipMax, x, y, userId, channel, logMax, requireHuman = unpack(ARGV)
+
+if requireHuman == '1' and redis.call('EXISTS', humanKey) == 0 then return {0, 0, 'unverified'} end
 
 local remaining = redis.call('PTTL', cooldownKey)
 if remaining > 0 then return {0, remaining, 'cooldown'} end

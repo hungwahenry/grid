@@ -9,6 +9,8 @@ export function formatDuration(ms: number): string {
 
 export function rejectionText(reason: RejectReason, retryMs: number): string {
   switch (reason) {
+    case "unverified":
+      return "Quick check that you're human, then place again.";
     case "cooldown":
       return `Still cooling down: ${formatDuration(retryMs)} to go.`;
     case "ip_limit":

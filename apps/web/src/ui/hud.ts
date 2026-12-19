@@ -11,6 +11,9 @@ const onlineEl = el<HTMLDivElement>("online");
 const statusEl = el<HTMLDivElement>("status");
 const toastEl = el<HTMLDivElement>("toast");
 
+export const humanCheckCard = el<HTMLDivElement>("human-check");
+export const turnstileSlot = el<HTMLDivElement>("turnstile-slot");
+
 const TOAST_DURATION_MS = 3500;
 
 export function renderPalette(palette: string[], onPick: (c: number) => void) {

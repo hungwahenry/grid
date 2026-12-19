@@ -36,6 +36,11 @@ export async function startTestServer(env: Record<string, string>): Promise<Test
       REDIS_URL: redisUrl,
       REDIS_PREFIX: prefix,
       IP_HEADER: TEST_IP_HEADER,
+      CANVAS_WIDTH: "1000",
+      CANVAS_HEIGHT: "1000",
+      ALLOWED_ORIGINS: "",
+      TURNSTILE_SITE_KEY: "",
+      TURNSTILE_SECRET_KEY: "",
       ...env,
     },
     stdout: "ignore",
@@ -69,6 +74,27 @@ export async function startTestServer(env: Record<string, string>): Promise<Test
       await redis.quit();
     },
   };
+}
+
+export interface FakeSiteverify {
+  url: string;
+  calls: number;
+  stop(): void;
+}
+
+export function startFakeSiteverify(secret: string, validToken: string): FakeSiteverify {
+  const fake: FakeSiteverify = { url: "", calls: 0, stop: () => server.stop(true) };
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      fake.calls++;
+      const body = (await req.json()) as { secret?: string; response?: string };
+      const success = body.secret === secret && body.response === validToken;
+      return Response.json({ success, "error-codes": success ? [] : ["invalid-input-response"] });
+    },
+  });
+  fake.url = `http://localhost:${server.port}/siteverify`;
+  return fake;
 }
 
 function freePort(): number {
@@ -152,6 +178,11 @@ export class TestClient {
   async place(x: number, y: number, c: number): Promise<Message<"placed" | "rejected">> {
     await this.sendRaw(JSON.stringify({ t: "place", x, y, c }));
     return this.next("placed", "rejected");
+  }
+
+  async verify(token: string): Promise<boolean> {
+    await this.sendRaw(JSON.stringify({ t: "verify", token }));
+    return (await this.next("verify_result")).ok;
   }
 
   async next<T extends ServerMessage["t"]>(...types: T[]): Promise<Message<T>> {

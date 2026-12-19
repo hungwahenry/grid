@@ -4,7 +4,8 @@ import type { BoardMirror } from "../board/mirror";
 import { toPixel } from "../board/pixel";
 import { config } from "../config/env";
 import { PALETTE } from "../config/palette";
-import { cooldownRemaining, placePixel } from "../redis/store";
+import { cooldownRemaining, grantHumanPass, hasHumanPass, placePixel } from "../redis/store";
+import { verifyTurnstileToken } from "../turnstile/siteverify";
 
 export interface Session {
   userId: string;
@@ -14,13 +15,14 @@ export interface Session {
 
 export const PIXELS_TOPIC = "pixels";
 const MIN_MESSAGE_GAP_MS = 250;
+const MAX_TOKEN_LENGTH = 2048;
 
 export function createSocketHandlers(mirror: BoardMirror) {
   let online = 0;
 
   const handlers: WebSocketHandler<Session> = {
     data: {} as Session,
-    maxPayloadLength: 1024,
+    maxPayloadLength: 4096,
 
     open(ws) {
       online++;
@@ -31,12 +33,16 @@ export function createSocketHandlers(mirror: BoardMirror) {
         height: config.height,
         palette: PALETTE,
         cooldownSeconds: config.cooldownSeconds,
+        turnstileSiteKey: config.turnstile?.siteKey ?? null,
       });
       ws.send(mirror.snapshotFrame());
       send(ws, { t: "online", count: online });
-      cooldownRemaining(ws.data.userId).then(
-        (remainingMs) => send(ws, { t: "cooldown", remainingMs }),
-        (err) => console.error("cooldown lookup failed:", err),
+      Promise.all([cooldownRemaining(ws.data.userId), isHuman(ws.data.userId)]).then(
+        ([remainingMs, verified]) => {
+          send(ws, { t: "cooldown", remainingMs });
+          send(ws, { t: "human", verified });
+        },
+        (err) => console.error("session lookup failed:", err),
       );
     },
 
@@ -49,6 +55,7 @@ export function createSocketHandlers(mirror: BoardMirror) {
 
       const msg = parseClientMessage(raw);
       if (!msg) return reject(ws, "invalid", 0);
+      if (msg.t === "verify") return verify(ws, msg.token);
 
       try {
         const result = await placePixel(msg.x, msg.y, msg.c, ws.data.userId, ws.data.ip);
@@ -68,6 +75,23 @@ export function createSocketHandlers(mirror: BoardMirror) {
   return { handlers, onlineCount: () => online };
 }
 
+async function isHuman(userId: string): Promise<boolean> {
+  return !config.turnstile || (await hasHumanPass(userId));
+}
+
+async function verify(ws: ServerWebSocket<Session>, token: string) {
+  const turnstile = config.turnstile;
+  try {
+    if (!turnstile || (await hasHumanPass(ws.data.userId))) return send(ws, { t: "verify_result", ok: true });
+    const ok = await verifyTurnstileToken(token);
+    if (ok) await grantHumanPass(ws.data.userId, turnstile.passSeconds);
+    send(ws, { t: "verify_result", ok });
+  } catch (err) {
+    console.error("verify failed:", err);
+    send(ws, { t: "verify_result", ok: false });
+  }
+}
+
 function send(ws: ServerWebSocket<Session>, msg: ServerMessage) {
   ws.send(JSON.stringify(msg));
 }
@@ -85,7 +109,11 @@ function parseClientMessage(raw: string | Buffer): ClientMessage | null {
     return null;
   }
   if (typeof msg !== "object" || msg === null) return null;
-  const { t, x, y, c } = msg as Record<string, unknown>;
+  const { t, x, y, c, token } = msg as Record<string, unknown>;
+  if (t === "verify") {
+    const valid = typeof token === "string" && token.length > 0 && token.length <= MAX_TOKEN_LENGTH;
+    return valid ? { t, token } : null;
+  }
   const pixel = toPixel(x, y, c);
   return t === "place" && pixel ? { t, ...pixel } : null;
 }

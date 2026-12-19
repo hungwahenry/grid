@@ -9,6 +9,7 @@ export const keys = {
   channel: `${prefix}:pixels`,
   cooldown: (userId: string) => `${prefix}:cd:${userId}`,
   ip: (bucket: string) => `${prefix}:ip:${bucket}`,
+  human: (userId: string) => `${prefix}:human:${userId}`,
 };
 
 export const redis = new Redis(config.redisUrl);

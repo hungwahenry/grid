@@ -9,16 +9,27 @@ export interface Pixel {
   c: number;
 }
 
-export type RejectReason = "cooldown" | "ip_limit" | "too_fast" | "invalid" | "error";
+export type RejectReason = "unverified" | "cooldown" | "ip_limit" | "too_fast" | "invalid" | "error";
 
 export type ServerMessage =
-  | { t: "hello"; width: number; height: number; palette: string[]; cooldownSeconds: number }
+  | {
+      t: "hello";
+      width: number;
+      height: number;
+      palette: string[];
+      cooldownSeconds: number;
+      turnstileSiteKey: string | null;
+    }
   | { t: "cooldown"; remainingMs: number }
+  | { t: "human"; verified: boolean }
+  | { t: "verify_result"; ok: boolean }
   | { t: "placed"; cooldownMs: number }
   | { t: "rejected"; reason: RejectReason; retryMs: number }
   | { t: "online"; count: number };
 
-export type ClientMessage = { t: "place"; x: number; y: number; c: number };
+export type ClientMessage =
+  | { t: "place"; x: number; y: number; c: number }
+  | { t: "verify"; token: string };
 
 export function encodePixels(pixels: Pixel[]): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(1 + pixels.length * PIXEL_RECORD_BYTES);

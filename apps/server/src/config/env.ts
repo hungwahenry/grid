@@ -17,6 +17,22 @@ function list(name: string): string[] {
     .filter(Boolean);
 }
 
+function turnstile() {
+  const siteKey = process.env.TURNSTILE_SITE_KEY?.trim();
+  const secretKey = process.env.TURNSTILE_SECRET_KEY?.trim();
+  if (!siteKey && !secretKey) return null;
+  if (!siteKey || !secretKey) {
+    throw new Error("set both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY, or neither");
+  }
+  return {
+    siteKey,
+    secretKey,
+    passSeconds: int("TURNSTILE_PASS_SECONDS", 3600),
+    verifyUrl:
+      process.env.TURNSTILE_VERIFY_URL || "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+  };
+}
+
 export const config = {
   port: int("PORT", 3000, 65535),
   redisUrl: process.env.REDIS_URL || "redis://127.0.0.1:6379",
@@ -31,6 +47,7 @@ export const config = {
 
   ipHeader: process.env.IP_HEADER?.trim().toLowerCase() || null,
   allowedOrigins: list("ALLOWED_ORIGINS"),
+  turnstile: turnstile(),
 
   broadcastIntervalMs: 100,
   onlineIntervalMs: 5000,

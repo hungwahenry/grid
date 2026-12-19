@@ -3,6 +3,7 @@ import { Board } from "./canvas/board";
 import { View } from "./canvas/view";
 import { Connection } from "./net/connection";
 import { formatDuration, rejectionText } from "./ui/format";
+import { HumanCheck } from "./ui/human-check";
 import * as hud from "./ui/hud";
 import { bindKeyboard } from "./ui/keyboard";
 
@@ -21,6 +22,19 @@ export function startApp(canvas: HTMLCanvasElement) {
   let cooldownUntil = 0;
   let cooldownTimer = 0;
   let inFlight: PendingPlacement | null = null;
+  let siteKey: string | null = null;
+  let verified = false;
+  let verifying = false;
+
+  const humanCheck = new HumanCheck(hud.humanCheckCard, hud.turnstileSlot, {
+    onToken(token) {
+      if (!connection.send({ t: "verify", token })) stopVerifying();
+    },
+    onError(message) {
+      stopVerifying();
+      hud.toast(message);
+    },
+  });
 
   const connection = new Connection({
     onOpen() {
@@ -31,6 +45,7 @@ export function startApp(canvas: HTMLCanvasElement) {
     onClose() {
       connected = false;
       inFlight = null;
+      stopVerifying();
       hud.setStatus("Reconnecting…");
       refreshButton();
     },
@@ -49,10 +64,22 @@ export function startApp(canvas: HTMLCanvasElement) {
   function handleMessage(msg: ServerMessage) {
     switch (msg.t) {
       case "hello":
+        siteKey = msg.turnstileSiteKey;
         setup(msg.width, msg.height, msg.palette);
         break;
       case "cooldown":
         startCooldown(msg.remainingMs);
+        break;
+      case "human":
+        verified = msg.verified;
+        if (verified) stopVerifying();
+        else startVerifying();
+        refreshButton();
+        break;
+      case "verify_result":
+        verified = msg.ok;
+        stopVerifying();
+        if (!msg.ok) hud.toast("Couldn't confirm you're human. Try again.");
         break;
       case "placed":
         inFlight = null;
@@ -61,6 +88,10 @@ export function startApp(canvas: HTMLCanvasElement) {
       case "rejected":
         undoInFlight();
         if (msg.reason === "cooldown" || msg.reason === "ip_limit") startCooldown(msg.retryMs);
+        if (msg.reason === "unverified") {
+          verified = false;
+          startVerifying();
+        }
         hud.toast(rejectionText(msg.reason, msg.retryMs));
         refreshButton();
         break;
@@ -80,6 +111,7 @@ export function startApp(canvas: HTMLCanvasElement) {
     view = new View(canvas, board, {
       onSelect(p) {
         hud.setCoords(p);
+        if (p) startVerifying();
         refreshButton();
       },
       onHover(p) {
@@ -94,9 +126,24 @@ export function startApp(canvas: HTMLCanvasElement) {
     });
   }
 
+  function startVerifying() {
+    if (!siteKey || verified || verifying || !connected) return;
+    verifying = true;
+    void humanCheck.start(siteKey);
+    refreshButton();
+  }
+
+  function stopVerifying() {
+    verifying = false;
+    humanCheck.hide();
+    refreshButton();
+  }
+
   function place() {
     const target = view?.getSelected() ?? null;
-    if (!board || !target || color === null || inFlight || !connected || Date.now() < cooldownUntil) return;
+    if (!board || !target || inFlight || !connected || Date.now() < cooldownUntil) return;
+    if (!verified) return startVerifying();
+    if (color === null) return;
     const c = color;
     if (!connection.send({ t: "place", x: target.x, y: target.y, c })) return;
     inFlight = { x: target.x, y: target.y, c, previous: board.get(target.x, target.y) };
@@ -132,6 +179,9 @@ export function startApp(canvas: HTMLCanvasElement) {
     if (inFlight) return hud.setPlaceButton("Placing…", false);
     if (remaining > 0) return hud.setPlaceButton(`Next pixel in ${formatDuration(remaining)}`, false, true);
     if (!view?.getSelected()) return hud.setPlaceButton("Tap a pixel", false);
+    if (!verified && !siteKey) return hud.setPlaceButton("Connecting…", false);
+    if (!verified && verifying) return hud.setPlaceButton("Checking you're human…", false);
+    if (!verified) return hud.setPlaceButton("Retry human check", true);
     if (color === null) return hud.setPlaceButton("Pick a color", false);
     hud.setPlaceButton("Place pixel", true);
   }
